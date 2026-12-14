@@ -497,6 +497,23 @@
             "expected_return_entity": "Časové razítko návratu toho, podle koho místnost jede, pro předtápění. Bez vlastní přítomnosti platí návrat domácnosti."
           }
         },
+        "activity": {
+          "title": "Používání místnosti",
+          "description": "Volitelné. Společné místnosti (kuchyně, obývák) mohou topit podle skutečného používání: když podle přítomnosti někdo je doma, ale žádný signál nebyl po dobu nečinnosti aktivní, drží místnost útlum. Jakákoli aktivita hned vrátí komfort a drží ho ještě dobu nečinnosti po poslední aktivitě. Bez signálů se místnost chová jako dosud.",
+          "data": {
+            "activity_entities": "Signály používání (volitelné)",
+            "activity_idle": "Doba nečinnosti",
+            "activity_from": "Vyhodnocovat od (volitelné)",
+            "activity_to": "Vyhodnocovat do (volitelné)",
+            "activity_workdays": "Jen v pracovní dny"
+          },
+          "data_description": {
+            "activity_entities": "Světla, přehrávače, kontakty dveří nebo čidla obsazenosti. Aktivní je cokoli kromě vypnuto, nečinný, pohotovost a zavřeno; nedostupný signál se nepočítá.",
+            "activity_idle": "Bez aktivity tak dlouho drží místnost útlum, komfort drží ještě tak dlouho po poslední aktivitě.",
+            "activity_from": "Mimo toto okno se místnost řídí rozvrhem a přítomností jako dosud, např. 8:00–16:00, aby se večer nic neměnilo. Prázdné = celý den.",
+            "activity_workdays": "Používání vyhodnocovat jen od pondělí do pátku."
+          }
+        },
         "control": {
           "title": "Regulace",
           "data": {
@@ -685,6 +702,12 @@
       },
       "stop": {
         "name": "Zastavit manuál"
+      },
+      "feel_cold": {
+        "name": "Je mi zima"
+      },
+      "feel_warm": {
+        "name": "Je mi teplo"
       }
     },
     "number": {

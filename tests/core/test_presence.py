@@ -104,6 +104,7 @@ def test_long_away_uses_away_without_changing_the_mode() -> None:
 
 def test_permanent_room_change_wins_over_absence() -> None:
     ctrl, house = _house()
+    ctrl.rooms["id_obyvak"].set_hvac_mode(RoomHvacMode.HEAT, T0)
     ctrl.rooms["id_obyvak"].set_target(22.0, T0)
     house.set(FAMILY, "not_home")
     house.step()
@@ -292,7 +293,8 @@ def test_target_reason_and_presence_source() -> None:
 
     ctrl.rooms["id_obyvak"].set_target(22.0, house.now)
     house.run(30)
-    assert obyvak.target_reason is TargetReason.OVERRIDE
+    assert obyvak.target_reason is TargetReason.TEMPORARY
+    assert obyvak.target_until == night_ends
     assert not [d for d in ctrl.decisions if d.kind == "room_target"]
 
 

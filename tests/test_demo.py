@@ -330,18 +330,27 @@ async def test_dashboard_structure(hass: HomeAssistant) -> None:
     living = overview["sections"][-2]["cards"]
     assert living[0]["icon"] == "mdi:sofa-outline"
     assert living[0]["badges"][0]["entity"] == "binary_sensor.hh_obyvak_window"
-    # Thermostat, the demand (the cause), the valve (the result), then the lasting
-    # temperatures; no text. Without absence the away temperature is not used.
-    assert [c.get("entity") for c in living[1:6]] == [
+    # Thermostat, "I'm cold" / "I'm warm", the demand (the cause), the valve (the
+    # result), then the lasting temperatures; no text. Without absence the away
+    # temperature is not used.
+    assert [c.get("entity") for c in living[1:8]] == [
         "climate.hh_obyvak",
+        "button.hh_obyvak_feel_cold",
+        "button.hh_obyvak_feel_warm",
         "sensor.hh_obyvak_demand",
         "sensor.hh_obyvak_valve_state",
         "number.hh_obyvak_comfort",
         "number.hh_obyvak_eco",
     ]
-    assert living[4]["features"] == [{"type": "numeric-input", "style": "buttons"}]
-    assert (living[4]["color"], living[5]["color"]) == ("orange", "teal")
-    assert living[5]["name"] == "Eco"  # as the preset of the thermostat
+    assert living[2]["name"] == "I'm cold"
+    assert living[2]["tap_action"] == {
+        "action": "perform-action",
+        "perform_action": "button.press",
+        "target": {"entity_id": "button.hh_obyvak_feel_cold"},
+    }
+    assert living[6]["features"] == [{"type": "numeric-input", "style": "buttons"}]
+    assert (living[6]["color"], living[7]["color"]) == ("orange", "teal")
+    assert living[7]["name"] == "Eco"  # as the preset of the thermostat
     assert "**Away**" not in rows
     assert all(c["type"] != "markdown" for c in living)
     assert "color" not in living[1]  # room thermostats keep the colors of HA

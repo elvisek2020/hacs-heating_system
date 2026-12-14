@@ -133,7 +133,7 @@ Bez nastavené přítomnosti a bez rozvrhu se nic nemění.
 
 **Proč má místnost zrovna komfort nebo útlum:**
 - Termostat místnosti má atributy:
-  - `target_reason`: důvod cíle, třeba `schedule_eco`, `absent`, `preheat`, `override` nebo `window`,
+  - `target_reason`: důvod cíle, třeba `schedule_eco`, `absent`, `preheat`, `override`, `temporary`, `idle_room` nebo `window`,
   - `target_until`: do kdy cíl platí,
   - `target_detail`: celá věta, například „Útlum 19 °C: nikdo doma (Rodiče doma).“,
   - `presence_entity` a `presence_source`: podle čí přítomnosti místnost jede (`room` = vlastní, `house` = celý dům).
@@ -142,6 +142,25 @@ Bez nastavené přítomnosti a bez rozvrhu se nic nemění.
   - Jen osoby, žádné skupiny ani počty. Skupina HA se rozbalí na členy (atribut `entity_id`). Skupina nebo počet z modulu přítomnosti (atributy `people`, `count`) se rozbalí na osoby téže integrace.
   - Jméno je název zařízení osoby („ElvisEK“, ne „ElvisEK Doma“), jinak název entity.
 - Když místnost změní cíl kvůli přítomnosti nebo rozvrhu, zapíše se to do logbooku, například „Kuchyně: útlum 19 °C, nikdo doma (Rodiče doma).“
+
+### Dočasná změna: Je mi zima / Je mi teplo
+
+- Každá místnost má tlačítka **Je mi zima** (`button.hh_<místnost>_feel_cold`) a **Je mi teplo** (`_feel_warm`). Stisk posune cíl o 0,5 °C nahoru nebo dolů, další stisk o další krok, nejvýš o 2 °C. Opačné tlačítko krok vrátí.
+- Posun platí **do příští změny rozvrhu** (třeba konec komfortu ve 20:30) nebo do změny cíle automatiky (odchod z domu, nepoužívaná místnost), bez rozvrhu nejdéle 12 h. Pak se sám zruší a místnost jede zase podle rozvrhu.
+- Stejně dočasně platí −/+ a předvolba na termostatu, když je místnost v automatice. Trvalá ruční teplota je jen v režimu Ručně, tam tlačítka mění ruční cíl. Vypnutá místnost tlačítka ignoruje.
+- Termostat ukazuje `temporary` (`cold`, `warm`, `target`, `preset`), `temporary_offset`, `temporary_until` a `base_target` (cíl automatiky bez posunu). Věta v `target_detail` a v logbooku: „Komfort 20 °C + 0,5 °C (Je mi zima) do 20:30.“, po konci „Obývák: dočasná změna skončila, útlum 19 °C.“
+
+### Topení podle používání místnosti
+
+Společné místnosti (kuchyně, obývák) mohou topit podle toho, jestli je někdo opravdu používá, nejen podle přítomnosti v domě. Nastavuje se u místnosti v Překonfigurovat → **Používání místnosti**.
+
+- **Signály používání:** světla, přehrávače, kontakty dveří (lednička), čidla obsazenosti nebo pohybu. Aktivní je cokoli kromě vypnuto, nečinný, pohotovost a zavřeno. Nedostupný signál se nepočítá.
+- **Doba nečinnosti** (výchozí 120 min): když podle přítomnosti někdo je doma a rozvrh chce komfort, ale žádný signál nebyl tak dlouho aktivní, drží místnost útlum. Jakákoli aktivita hned vrátí komfort a drží ho ještě dobu nečinnosti po poslední aktivitě. Stisk Je mi zima/teplo nebo změna na termostatu se počítá jako aktivita.
+- **Časové okno** a **jen pracovní dny** (volitelné): mimo ně se místnost řídí rozvrhem a přítomností jako dosud, třeba 8:00–16:00, aby se večer nic neměnilo. Okno může jít i přes půlnoc.
+- Komfort přichází až s aktivitou, takže místnost je chvíli chladnější. Předtápění na začátek komfortu v rozvrhu a před návratem funguje dál.
+- Po prvním zapnutí nebo bez záznamu se místnost bere jako právě použitá. Čas poslední aktivity přežije restart.
+- Důvod cíle `idle_room`, věta „Útlum 19 °C: v místnosti 2 h žádná aktivita, komfort hned při aktivitě.“, v logbooku „Kuchyně: útlum 19 °C, v místnosti 2 h žádná aktivita.“ a „Kuchyně: komfort 21 °C, v místnosti je aktivita (Světlo kuchyně).“ Termostat má atributy `activity_entities`, `active_signals`, `last_activity` a `idle`.
+- Bez signálů se místnost chová jako dosud.
 
 ## Dashboard
 
@@ -157,8 +176,9 @@ Služba `hydronic_heating.generate_dashboard` vrátí dashboard pro tuto instala
 - **Pod řadou** upozornění na shadow režim přes celou šířku, v demu blok Demo.
 - **Místnosti – individuální nastavení:**
   - nahoře ovládání: tlačítka Automaticky a Vypnuto, cílová teplota, předvolba. Ruční režim se jmenuje **Ručně** a má ikonu ruky. Je vidět v textu stavu, zpět na automatiku jedním dotykem.
+  - pod termostatem tlačítka **Je mi zima** a **Je mi teplo** (viz Dočasná změna).
   - pak požadavek (příčina, „75 % z 50 %“ = od 50 % místnost volá) a ventil (následek). S čidlem trubky má ventil vedle sebe dlaždici Trubka a ukazuje výsledek kontroly.
-  - pod nimi **Komfort** a **ECO** s tlačítky −/+, tedy trvalé teploty místnosti pro automatiku. Teplota Pryč se nastavuje v nastavení místnosti. Pozor: −/+ na termostatu nastaví jen ruční cíl a místnost přepne na ručně.
+  - pod nimi **Komfort** a **ECO** s tlačítky −/+, tedy trvalé teploty místnosti pro automatiku. Teplota Pryč se nastavuje v nastavení místnosti. −/+ na termostatu nastaví dočasný cíl do příští změny rozvrhu, místnost zůstane v automatice.
   - dole vlastní rozvrh.
 - **Vysvětlivky** otevře odznak vpravo v horní liště. Jsou na samostatném skrytém pohledu: každá dlaždice a každý odznak se stejnou ikonou a jednou až dvěma větami, co znamená.
 - **Jen nastavené funkce.** Okna, blokace okny, omezení střídy, žádaná teplota z křivky, teplota vody ani rozvrh domu se negenerují, když je nepoužíváte. Po změně nastavení dashboard přegenerujte.
@@ -299,12 +319,13 @@ Výstup kotle nebo hlavice, který přepnete ručně, integrace vrátí. Vlastn�
 | `switch.hh_shadow_mode` | shadow režim |
 | `switch.hh_ventilation`, `switch.hh_ventilation_<patro>` | ruční větrání celého domu a patra (atributy `until` a `ends` = konec) |
 | `climate.hh_<místnost>` | termostat místnosti s presety komfort, eco, pryč a ruční teplota |
+| `button.hh_<místnost>_feel_cold`, `_feel_warm` | Je mi zima / Je mi teplo: cíl o 0,5 °C nahoru nebo dolů do příští změny rozvrhu |
 | `sensor.hh_<místnost>_temperature`, `_demand`, `_valve_state` | teplota, požadavek, stav ventilů |
 | `number.hh_<místnost>_comfort`, `_eco`, `_away` | komfortní, útlumová a teplota Pryč (útlum nejde nad komfort, útlum a Pryč nejdou na protimrazovou teplotu nebo pod ni) |
 | `switch.hh_<místnost>_ventilation` | ruční větrání místnosti, ve výchozím nastavení větrá celé patro (atributy `until`, `ends`, `source`) |
 | `binary_sensor.hh_<místnost>_window`, `_problem` | otevřené okno nebo větrání (atribut `state` = `open_manual` ručně, `open_detected` podle poklesu teploty), porucha místnosti |
 
-Ruční změna teploty nebo presetu místnosti v režimu automaticky platí trvale: místnost přejde do režimu topit a rozvrh se ignoruje, dokud ji nevrátíte na automaticky. Atribut `override_active` ukazuje, kde rozvrh neběží.
+Změna teploty nebo presetu místnosti v režimu automaticky platí **dočasně**: do příští změny rozvrhu (třeba konec komfortu ve 20:30) nebo do změny cíle automatiky (někdo odešel), bez rozvrhu nejdéle 12 h. Místnost zůstává v automatice. Trvale platí jen v režimu **Ručně**, dokud místnost nevrátíte na automaticky. Atribut `override_active` ukazuje, kde rozvrh neběží, `temporary` a `temporary_until` dočasnou změnu.
 
 ## Služby
 

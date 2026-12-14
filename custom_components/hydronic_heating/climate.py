@@ -275,6 +275,16 @@ class RoomClimate(HydronicEntity, _Climate):
             "heat_rate_samples": room.heat_rate.count,
             "override_active": room.override_active,
             "override_since": _iso(room.override_since),
+            # FR-MODE-04: cold, warm, target or preset until the schedule changes.
+            "temporary": room.temp_source,
+            "temporary_offset": room.temp_offset if room.temp_source in ("cold", "warm") else None,
+            "temporary_until": _iso(room.temp_until),
+            "base_target": room.base_target,
+            # FR-SCH-06: signals of use and the last one.
+            "activity_entities": list(room.cfg.activity_entities),
+            "active_signals": list(room.active_signals),
+            "last_activity": _iso(room.last_activity) if room.cfg.activity_entities else None,
+            "idle": room.idle,
             "last_exercise": _iso(max(last_exercise)) if last_exercise else None,
         }
 

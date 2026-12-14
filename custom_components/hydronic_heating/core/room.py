@@ -1,13 +1,14 @@
 """Room controller: temperature, target, demand, windows and valve PWM.
 
 Chapter 11.1 (demand), 11.4 (windows), FR-MODE-02 (presets and override),
-FR-SCH-02 (presence) and FR-SCH-03 (preheating).
+FR-MODE-04 (temporary changes, "I'm cold"), FR-SCH-02 (presence), FR-SCH-03
+(preheating) and FR-SCH-06 (rooms heated by their use).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -46,6 +47,15 @@ NOT_REACHED_DEFICIT_K = 1.5
 NOT_REACHED_AFTER_S = 3 * 3600
 SENSOR_FAILURE_REPORT_S = 5 * 60
 UTC_ZONE = ZoneInfo("UTC")
+# FR-MODE-04: "I'm cold" and "I'm warm" move the target by a step up to a limit; a
+# temporary change without a known next change of the schedule lasts this long.
+TEMP_STEP_K = 0.5
+TEMP_OFFSET_MAX_K = 2.0
+TEMP_MAX_S = 12 * 3600
+TARGET_MIN = 5.0
+TARGET_MAX = 30.0
+# FR-SCH-06: states of a signal that mean nobody uses the room.
+INACTIVE_STATES = frozenset({"off", "idle", "standby", "closed", "not_home", "none", ""})
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +233,21 @@ class RoomController:
         # FR-UI-25: water flows through the room now, and when it last flowed.
         self.flowing = False
         self.flow_seen: datetime | None = None
+        # FR-MODE-04: a change in auto until the next change of the schedule or of the
+        # target: an offset ("I'm cold/warm"), a target or a preset. The base preset
+        # and the end are latched on the next step; `temp_events` go to the logbook.
+        self.temp_offset = 0.0
+        self.temp_target: float | None = None
+        self.temp_preset: Preset | None = None
+        self.temp_source: str | None = None  # cold, warm, target or preset
+        self.temp_until: datetime | None = None
+        self.temp_base: str | None = None
+        self.temp_events: list[str] = []
+        self.base_target: float | None = None  # the target of auto without the change
+        # FR-SCH-06: when a signal last showed the room in use, which ones do now.
+        self.last_activity: datetime | None = None
+        self.active_signals: tuple[str, ...] = ()
+        self.idle = False
 
     def carry_over(self, previous: RoomController) -> None:
         """Keep the runtime state of the room across a change of its settings (NFR-13).
@@ -254,6 +279,10 @@ class RoomController:
             "_frost_below",
             "_frost_samples",
             "flowing",
+            "temp_events",
+            "active_signals",
+            "idle",
+            "base_target",
         ):
             setattr(self, name, getattr(previous, name))
 
@@ -262,13 +291,25 @@ class RoomController:
     def set_hvac_mode(self, mode: RoomHvacMode, now: datetime) -> None:
         """Set the HVAC mode; `auto` returns the room to its schedule."""
         self.hvac_mode = mode
+        self.clear_temporary()
         if mode is RoomHvacMode.HEAT:
             self.override_since = self.override_since or now
         else:
             self.override_since = None
 
     def set_preset(self, preset: Preset, now: datetime) -> None:
-        """Choose a preset; in `auto` this is a permanent override (heat)."""
+        """Choose a preset; in `auto` until the next change of the schedule (FR-MODE-04).
+
+        In manual mode (heat) and from off it is a permanent override.
+        """
+        self.mark_activity(now)
+        if self.hvac_mode is RoomHvacMode.AUTO:
+            if preset is Preset.NONE:
+                self.set_target(self.target or self.cfg.comfort_temp, now)
+                return
+            self.temp_offset, self.temp_target, self.temp_preset = 0.0, None, preset
+            self._start_temporary("preset")
+            return
         if preset is Preset.NONE and self.manual_target is None:
             self.manual_target = self.target or self.cfg.comfort_temp
         self.preset = preset
@@ -276,11 +317,79 @@ class RoomController:
             self.set_hvac_mode(RoomHvacMode.HEAT, now)
 
     def set_target(self, temperature: float, now: datetime) -> None:
-        """Set a manual target; in `auto` this is a permanent override (heat)."""
+        """Set a target; in `auto` until the next change of the schedule (FR-MODE-04).
+
+        In manual mode (heat) and from off it is a permanent override.
+        """
+        self.mark_activity(now)
+        if self.hvac_mode is RoomHvacMode.AUTO:
+            self.temp_offset, self.temp_preset, self.temp_target = 0.0, None, temperature
+            self._start_temporary("target")
+            return
         self.manual_target = temperature
         self.preset = Preset.NONE
         if self.hvac_mode is not RoomHvacMode.HEAT:
             self.set_hvac_mode(RoomHvacMode.HEAT, now)
+
+    def bump(self, step: float, now: datetime) -> None:
+        """Press "I'm cold" (+) or "I'm warm" (-): move the target by a step (FR-MODE-04).
+
+        In auto the offset adds up to a limit and lasts until the next change of the
+        schedule; a temporary target or preset moves instead. In manual mode the
+        manual target moves; a room that is off stays off.
+        """
+        self.mark_activity(now)
+        if self.hvac_mode is RoomHvacMode.OFF:
+            return
+        if self.hvac_mode is RoomHvacMode.HEAT:
+            current = (
+                self.manual_target
+                if self.preset is Preset.NONE and self.manual_target is not None
+                else self.cfg.temp_for(self.preset)
+            )
+            self.manual_target = _clamp(current + step, TARGET_MIN, TARGET_MAX)
+            self.preset = Preset.NONE
+            return
+        if self.temp_target is not None or self.temp_preset is not None:
+            current = (
+                self.temp_target
+                if self.temp_target is not None
+                else self.cfg.temp_for(self.temp_preset)  # type: ignore[arg-type]
+            )
+            self.temp_target = _clamp(current + step, TARGET_MIN, TARGET_MAX)
+            self.temp_preset = None
+            self._start_temporary("target")
+            return
+        offset = round(_clamp(self.temp_offset + step, -TEMP_OFFSET_MAX_K, TEMP_OFFSET_MAX_K), 1)
+        if offset == 0:
+            self.clear_temporary(ended=True)
+            return
+        self.temp_offset = offset
+        self._start_temporary("cold" if offset > 0 else "warm")
+
+    def mark_activity(self, now: datetime) -> None:
+        """Someone uses the room: a signal or a change by hand (FR-SCH-06)."""
+        self.last_activity = now
+
+    @property
+    def temporary(self) -> bool:
+        """A temporary change in auto is active (FR-MODE-04)."""
+        return self.temp_source is not None
+
+    def _start_temporary(self, source: str) -> None:
+        if not self.temporary:
+            # The base preset and the end follow from the next step.
+            self.temp_until = self.temp_base = None
+        self.temp_source = source
+        self.temp_events.append("set")
+
+    def clear_temporary(self, *, ended: bool = False) -> None:
+        """Back to the schedule; `ended` logs it (the time or the target changed)."""
+        if self.temporary and ended:
+            self.temp_events.append("ended")
+        self.temp_offset = 0.0
+        self.temp_target = self.temp_preset = self.temp_source = None
+        self.temp_until = self.temp_base = None
 
     def sensor_failure_reported(self, now: datetime) -> bool:
         """Return True when all sensors failed long enough to report it.
@@ -487,20 +596,30 @@ class RoomController:
     def target_temp(self, ctx: RoomContext) -> float | None:
         """Return the target temperature without preheating, None when not heating.
 
-        Priority: system away > permanent manual change > long absence >
-        absence > schedule (FR-SCH-02).
+        Priority: system away > permanent manual change > temporary change >
+        long absence > absence > schedule > use of the room (FR-SCH-02, FR-MODE-04,
+        FR-SCH-06).
         """
         cfg = self.cfg
         self.auto_preset = Preset.COMFORT
+        self.idle = False
+        self.base_target = None
         if self.hvac_mode is RoomHvacMode.OFF or not ctx.heating_allowed:
+            self.clear_temporary(ended=True)
             return None
         if ctx.away:
+            self.clear_temporary(ended=True)
             self.auto_preset = Preset.AWAY
             return cfg.away_temp
         if self.hvac_mode is RoomHvacMode.HEAT:
             if self.preset is Preset.NONE:
                 return self.manual_target if self.manual_target is not None else cfg.comfort_temp
             return cfg.temp_for(self.preset)
+        self.base_target = self._auto_target(ctx)
+        return self._apply_temporary(ctx, self.base_target)
+
+    def _auto_target(self, ctx: RoomContext) -> float:
+        cfg = self.cfg
         if ctx.long_away:
             self.auto_preset = Preset.AWAY
             return cfg.away_temp
@@ -510,7 +629,75 @@ class RoomController:
         if self.schedule_on is False:
             self.auto_preset = Preset.ECO
             return cfg.eco_temp
+        if self._idle_now(ctx):
+            self.idle = True
+            self.auto_preset = Preset.ECO
+            return cfg.eco_temp
         return cfg.comfort_temp
+
+    def _apply_temporary(self, ctx: RoomContext, base: float) -> float:
+        """Apply the temporary change to auto, until the schedule or the target changes."""
+        if not self.temporary:
+            return base
+        base_preset = self.auto_preset.value
+        if self.temp_base is None:
+            self.temp_base = base_preset
+            following = self.schedule_next
+            self.temp_until = (
+                following
+                if following is not None and following > ctx.now
+                else ctx.now + timedelta(seconds=TEMP_MAX_S)
+            )
+        elif base_preset != self.temp_base or (
+            self.temp_until is not None and ctx.now >= self.temp_until
+        ):
+            self.clear_temporary(ended=True)
+            return base
+        if self.temp_preset is not None:
+            self.auto_preset = self.temp_preset
+            return self.cfg.temp_for(self.temp_preset)
+        if self.temp_target is not None:
+            self.auto_preset = Preset.NONE
+            return self.temp_target
+        return base + self.temp_offset
+
+    # --- Use of the room (FR-SCH-06) ---------------------------------------------
+
+    def _read_activity(self, snap: Snapshot, now: datetime) -> None:
+        """Note the use of the room: a light on, media playing, an open door.
+
+        Without a record yet the room counts as used now, so a restart does not
+        set it back at once. An unavailable signal is no activity.
+        """
+        signals = self.cfg.activity_entities
+        self.active_signals = tuple(e for e in signals if _signal_active(snap.get(e)))
+        if self.active_signals or (signals and self.last_activity is None):
+            self.last_activity = now
+
+    def _idle_now(self, ctx: RoomContext) -> bool:
+        cfg = self.cfg
+        if not cfg.activity_entities or self.last_activity is None:
+            return False
+        if not self._in_activity_window(ctx):
+            return False
+        return (ctx.now - self.last_activity).total_seconds() >= cfg.activity_idle_s
+
+    def _in_activity_window(self, ctx: RoomContext) -> bool:
+        """Whether the use is judged now: the time window and workdays, if set."""
+        cfg = self.cfg
+        local = ctx.now.astimezone(ctx.timezone)
+        if cfg.activity_workdays and local.weekday() >= 5:
+            return False
+        start, end = cfg.activity_from, cfg.activity_to
+        if start is None and end is None:
+            return True
+        now_t = local.time()
+        start = start or time(0)
+        if end is None or end == start:
+            return now_t >= start
+        if start < end:
+            return start <= now_t < end
+        return now_t >= start or now_t < end  # over midnight
 
     # --- Preheating (FR-SCH-03) ----------------------------------------------
 
@@ -590,6 +777,7 @@ class RoomController:
             self.schedule_next = read_next_event(reading, ctx.timezone)
         else:
             self.schedule_on = self.schedule_next = None
+        self._read_activity(snap, ctx.now)
         self.present = self._read_presence(snap) if self.cfg.presence_entity else None
         self.expected_return = (
             read_expected_return(snap.get(self.cfg.expected_return_entity), ctx.now, ctx.timezone)
@@ -669,12 +857,16 @@ class RoomController:
             return TargetReason.OVERRIDE, None
         if self.preheating:
             return TargetReason.PREHEAT, self.preheat_until
+        if self.temporary:
+            return TargetReason.TEMPORARY, self.temp_until
         if ctx.long_away:
             return TargetReason.LONG_AWAY, self.return_at(ctx)
         if self.present is False or ctx.house_present is False:
             return TargetReason.ABSENT, self.return_at(ctx)
         if self.schedule_on is False:
             return TargetReason.SCHEDULE_ECO, self.schedule_next
+        if self.idle:
+            return TargetReason.IDLE_ROOM, None
         if self.schedule_on:
             return TargetReason.SCHEDULE_COMFORT, self.schedule_next
         return TargetReason.COMFORT, None
@@ -836,6 +1028,17 @@ class RoomController:
             "vent_source": self.vent_source,
             "vent_trigger": self.vent_trigger,
             "flow_seen": self.flow_seen.isoformat() if self.flow_seen else None,
+            "temporary": {
+                "source": self.temp_source,
+                "offset": self.temp_offset,
+                "target": self.temp_target,
+                "preset": self.temp_preset.value if self.temp_preset else None,
+                "until": self.temp_until.isoformat() if self.temp_until else None,
+                "base": self.temp_base,
+            }
+            if self.temporary
+            else None,
+            "last_activity": self.last_activity.isoformat() if self.last_activity else None,
         }
 
     def restore(self, data: dict[str, Any]) -> None:
@@ -858,3 +1061,23 @@ class RoomController:
             self.vent_trigger = data.get("vent_trigger")
         if seen := data.get("flow_seen"):
             self.flow_seen = datetime.fromisoformat(seen)
+        if temporary := data.get("temporary"):
+            self.temp_source = temporary.get("source")
+            self.temp_offset = float(temporary.get("offset") or 0.0)
+            self.temp_target = temporary.get("target")
+            preset = temporary.get("preset")
+            self.temp_preset = Preset(preset) if preset else None
+            until = temporary.get("until")
+            self.temp_until = datetime.fromisoformat(until) if until else None
+            self.temp_base = temporary.get("base")
+        if active := data.get("last_activity"):
+            self.last_activity = datetime.fromisoformat(active)
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+def _signal_active(reading: EntityReading) -> bool:
+    """Return whether a signal shows use: not off, idle, closed or unavailable (FR-SCH-06)."""
+    return reading.available and (reading.state or "").lower() not in INACTIVE_STATES

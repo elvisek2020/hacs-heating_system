@@ -5,6 +5,20 @@ text vydání na GitHubu — a ten Home Assistant / HACS ukazuje v okně aktuali
 
 Nejnovější verze je nahoře. Starší historie je v [GitHub releases](https://github.com/elvisek2020/hacs-heating_system/releases).
 
+## v1.2.0 — 2026-12-14
+
+### ✨ Novinky
+
+- **Je mi zima / Je mi teplo.** Každá místnost má dvě tlačítka (i na dashboardu pod termostatem). Stisk posune cíl o 0,5 °C, další stisk o další krok, nejvýš o 2 °C. Posun platí do příští změny rozvrhu (třeba konec komfortu ve 20:30) nebo do změny cíle automatiky, bez rozvrhu nejdéle 12 h, pak se sám zruší. V textu u termostatu a v logbooku je například „Komfort 21 °C + 0,5 °C (Je mi zima) do 20:30.“
+- **Topení podle používání místnosti.** U místnosti jde v novém kroku nastavení „Používání místnosti“ vybrat signály (světla, přehrávače, dveře, čidla obsazenosti). Když je někdo doma, ale místnost se nepoužívá (výchozí 2 h), drží útlum, při aktivitě hned topí na komfort. Volitelně jen v časovém okně a v pracovní dny. Bez signálů se nic nemění.
+
+### ⚠️ Změny, které vyžadují zásah
+
+- **Změna teploty nebo předvolby na termostatu v automatice je teď dočasná**, do příští změny rozvrhu, a místnost zůstává v automatice. Trvalá ruční teplota je jen v režimu Ručně. Místnosti, které už jsou v režimu Ručně, v něm zůstanou, dokud je nevrátíš na Automaticky.
+- Tlačítka a nový krok se na vlastním dashboardu ukážou po přegenerování dashboardu (`generate_dashboard`).
+
+Po aktualizaci restartuj Home Assistant a obnov stránku prohlížeče.
+
 ## v1.1.0 — 2026-11-15
 
 ### ⚠️ Změny, které vyžadují zásah

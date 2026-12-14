@@ -334,8 +334,11 @@ def test_13_manual_ignores_global_window_block() -> None:
     assert house.state("switch.hlavice_c") == "off"  # open
 
 
-def test_14_setpoint_change_is_permanent_override() -> None:
-    """Scenario 14: a setpoint change in auto switches to heat and ignores the schedule."""
+def test_14_setpoint_change_lasts_until_the_schedule_changes() -> None:
+    """Scenario 14: a setpoint change in auto lasts until the next change of the schedule.
+
+    Only manual mode (heat) is a permanent override (FR-MODE-04, since PRD 1.36).
+    """
     ctrl = controller(room("obyvak", schedule_entity="schedule.obyvak"))
     house = House(ctrl, temperatures={"obyvak": 20.0})
     house.set("schedule.obyvak", "on")
@@ -348,17 +351,25 @@ def test_14_setpoint_change_is_permanent_override() -> None:
 
     obyvak.set_target(23.0, house.now)
     house.run(30)
-    assert obyvak.hvac_mode is RoomHvacMode.HEAT
-    assert obyvak.override_active
+    assert obyvak.hvac_mode is RoomHvacMode.AUTO
+    assert not obyvak.override_active
     assert obyvak.target == 23.0
     house.set("schedule.obyvak", "on")
+    house.run(30)
+    assert obyvak.target == 21.0
+
+    obyvak.set_hvac_mode(RoomHvacMode.HEAT, house.now)
+    obyvak.set_target(23.0, house.now)
+    house.run(30)
+    assert obyvak.override_active
+    house.set("schedule.obyvak", "off")
     house.run(30)
     assert obyvak.target == 23.0
 
     obyvak.set_hvac_mode(RoomHvacMode.AUTO, house.now)
     house.run(30)
     assert not obyvak.override_active
-    assert obyvak.target == 21.0
+    assert obyvak.target == 19.0  # back to the schedule, which is off now
 
 
 def test_15_valve_resync_after_unavailable() -> None:

@@ -87,6 +87,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "pipe": "Trubka",
         "comfort": "Komfort",
         "eco": "ECO",
+        "feel_cold": "Je mi zima",
+        "feel_warm": "Je mi teplo",
         "away": "Pryč",
         "window": "Okno",
         "simulation": "Simulace",
@@ -177,6 +179,8 @@ TEXTS: dict[str, dict[str, str]] = {
         "pipe": "Pipe",
         "comfort": "Comfort",
         "eco": "Eco",
+        "feel_cold": "I'm cold",
+        "feel_warm": "I'm warm",
         "away": "Away",
         "window": "Window",
         "simulation": "Simulation",
@@ -448,6 +452,24 @@ LEGEND: dict[str, list[tuple[str, str, str, str]]] = {
             (
                 "Otevřené okno podle kontaktu, nebo větrání poznané podle rychlého poklesu "
                 "teploty. Místnost netopí a ventil je zavřený."
+            ),
+        ),
+        (
+            "",
+            "mdi:thermometer-plus",
+            "Je mi zima",
+            (
+                "Zvedne cíl místnosti o 0,5 °C, každý další stisk o další krok (nejvýš "
+                "o 2 °C). Platí do příští změny rozvrhu, pak se sám zruší."
+            ),
+        ),
+        (
+            "",
+            "mdi:thermometer-minus",
+            "Je mi teplo",
+            (
+                "Sníží cíl místnosti o 0,5 °C, nejvýš o 2 °C, do příští změny rozvrhu. "
+                "Stejně dočasně platí −/+ a předvolba na termostatu v automatice."
             ),
         ),
         (
@@ -780,6 +802,24 @@ LEGEND: dict[str, list[tuple[str, str, str, str]]] = {
             (
                 "An open window by its contact, or airing noticed by a fast temperature drop. "
                 "The room does not heat and its valve is closed."
+            ),
+        ),
+        (
+            "",
+            "mdi:thermometer-plus",
+            "I'm cold",
+            (
+                "Raises the room's target by 0.5 °C, each further press by another step (at "
+                "most 2 °C). It lasts until the next change of the schedule."
+            ),
+        ),
+        (
+            "",
+            "mdi:thermometer-minus",
+            "I'm warm",
+            (
+                "Lowers the room's target by 0.5 °C, at most 2 °C, until the next change of "
+                "the schedule. -/+ and the preset of the thermostat in auto are temporary too."
             ),
         ),
         (
@@ -1704,6 +1744,19 @@ def _room_section(
             ],
         ),
     ]
+    # FR-MODE-04: "I'm cold" and "I'm warm" move the target until the schedule changes.
+    for key, color in (("feel_cold", COMFORT), ("feel_warm", ECO)):
+        button = ids.room("button", room, key)
+        press = {"action": "perform-action", "perform_action": "button.press"}
+        cards.append(
+            _half(
+                button,
+                text[key],
+                color=color,
+                tap_action={**press, "target": {"entity_id": button}},
+                icon_tap_action={**press, "target": {"entity_id": button}},
+            )
+        )
     cards += [
         # 2. Display only: the demand (the cause), then the valve (the result).
         _full(
@@ -1736,7 +1789,7 @@ def _room_section(
     # Airing is by the floor (badge in its heading) or the house; the room switch
     # stays for services and automations, an aired room shows its window badge.
     # 3. Lasting temperatures of the room for auto (ECO as the preset); -/+ on the
-    # thermostat is only a manual target.
+    # thermostat is a temporary target until the schedule changes (FR-MODE-04).
     # The away temperature stays in the room settings (FR-SCH-02).
     settings = [("comfort", COMFORT), ("eco", ECO)]
     cards.extend(

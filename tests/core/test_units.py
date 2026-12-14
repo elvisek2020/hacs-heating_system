@@ -17,6 +17,7 @@ from custom_components.hydronic_heating.core.model import (
     RoomHvacMode,
     SystemMode,
     SystemState,
+    TargetReason,
     ValveConfig,
     ValvePhysical,
     ValveReason,
@@ -356,8 +357,10 @@ def test_room_presence_absent_uses_absence_preset() -> None:
 
 
 def test_preset_change_is_override() -> None:
+    """In manual mode a preset is permanent; in auto it is temporary (FR-MODE-04)."""
     ctrl = controller(room("obyvak"))
     obyvak = ctrl.rooms["id_obyvak"]
+    obyvak.set_hvac_mode(RoomHvacMode.HEAT, T0)
     obyvak.set_preset(Preset.ECO, T0)
     assert obyvak.hvac_mode is RoomHvacMode.HEAT
     house = House(ctrl, temperatures={"obyvak": 20.0})
@@ -365,6 +368,14 @@ def test_preset_change_is_override() -> None:
     assert obyvak.target == 19.0
     obyvak.set_preset(Preset.NONE, house.now)
     assert obyvak.manual_target == 19.0
+
+    obyvak.set_hvac_mode(RoomHvacMode.AUTO, house.now)
+    obyvak.set_preset(Preset.ECO, house.now)
+    house.run(30)
+    assert obyvak.hvac_mode is RoomHvacMode.AUTO
+    assert obyvak.target == 19.0
+    assert obyvak.effective_preset is Preset.ECO
+    assert obyvak.target_reason is TargetReason.TEMPORARY
 
 
 def test_room_off_closes_valve_but_keeps_frost() -> None:
@@ -549,7 +560,7 @@ def test_reconfigure_keeps_room_state() -> None:
     ctrl = controller(room("obyvak"))
     ctrl.rooms["id_obyvak"].set_target(23.0, T0)
     ctrl.reconfigure(system(), [room("obyvak", comfort_temp=22.0), room("kuchyn")])
-    assert ctrl.rooms["id_obyvak"].manual_target == 23.0
+    assert ctrl.rooms["id_obyvak"].temp_target == 23.0
     assert ctrl.rooms["id_obyvak"].cfg.comfort_temp == 22.0
     assert "id_kuchyn" in ctrl.rooms
 
@@ -564,7 +575,8 @@ def test_persistence_roundtrip() -> None:
     restored = HydronicController(system(outdoor_sensors=["sensor.venku"]), [room("obyvak")])
     restored.restore(data, house.now)
     assert restored.outdoor.damped == ctrl.outdoor.damped
-    assert restored.rooms["id_obyvak"].preset is Preset.ECO
+    assert restored.rooms["id_obyvak"].temp_preset is Preset.ECO
+    assert restored.rooms["id_obyvak"].temp_until == ctrl.rooms["id_obyvak"].temp_until
     assert restored.sequencer.boiler_on
     assert restored.sequencer.starts == ctrl.sequencer.starts
     valve_state = restored.rooms["id_obyvak"].valves["switch.hlavice_obyvak"]

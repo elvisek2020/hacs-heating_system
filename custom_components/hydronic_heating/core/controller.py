@@ -156,6 +156,7 @@ class HydronicController:
             found.update(rc.windows)
             found.update(v.entity_id for v in rc.valves)
             found.update(v.temp_entity for v in rc.valves if v.temp_entity)
+            found.update(rc.activity_entities)
             for entity in (rc.schedule_entity, rc.presence_entity, rc.expected_return_entity):
                 if entity:
                     found.add(entity)
@@ -372,6 +373,7 @@ class HydronicController:
         if previous is not None and self.ready:
             self.decisions += self._presence_decisions(presence_before, preheating_before)
             self.decisions += self._room_target_decisions(reasons_before)
+            self.decisions += self._temporary_decisions()
             self.decisions += self._season_decisions()
             self.decisions += self._ventilation_decisions()
             self.decisions += self._valve_check_decisions()
@@ -379,6 +381,7 @@ class HydronicController:
         self._learn_heat_rates(now)
         for room in self.rooms.values():
             room.manual_vent_event = None  # logged above
+            room.temp_events.clear()
         self.last_step = now
 
         plan = Plan(boiler_on=boiler_on, valves_open=dict(self.valve_desired))
@@ -1307,6 +1310,35 @@ class HydronicController:
                         "target_until": room.target_until,
                         "presence_entity": room.presence_entity,
                         "schedule_entity": room.schedule_entity,
+                        "activity": room.active_signals[0] if room.active_signals else None,
+                        "idle_s": room.cfg.activity_idle_s,
+                    },
+                )
+            )
+        return decisions
+
+    def _temporary_decisions(self) -> list[Decision]:
+        """Log a temporary change of a room and its end (FR-MODE-04)."""
+        decisions: list[Decision] = []
+        for room_id, room in self.rooms.items():
+            if not room.temp_events:
+                continue
+            event = room.temp_events[-1]  # several presses between steps log once
+            decisions.append(
+                Decision(
+                    "temporary",
+                    self.boiler_status,
+                    {
+                        "room": room.cfg.name,
+                        "room_id": room_id,
+                        "event": "ended" if event == "ended" and not room.temporary else "set",
+                        "source": room.temp_source,
+                        "offset": room.temp_offset,
+                        "base": room.base_target,
+                        "target": room.target,
+                        "preset": room.effective_preset.value,
+                        "base_preset": room.temp_base or room.auto_preset.value,
+                        "temporary_until": room.temp_until,
                     },
                 )
             )

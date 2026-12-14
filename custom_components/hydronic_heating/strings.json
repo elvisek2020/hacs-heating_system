@@ -497,6 +497,23 @@
             "expected_return_entity": "Timestamp of the return of whoever the room's presence follows, for preheating. Without own presence the household return applies."
           }
         },
+        "activity": {
+          "title": "Use of the room",
+          "description": "Optional. Shared rooms (kitchen, living room) can heat by their real use: when presence says somebody is home but no signal was active for the idle time, the room keeps setback; any activity brings comfort at once and holds it for the idle time after the last one. Without signals the room behaves as before.",
+          "data": {
+            "activity_entities": "Signals of use (optional)",
+            "activity_idle": "Idle time",
+            "activity_from": "Judge from (optional)",
+            "activity_to": "Judge until (optional)",
+            "activity_workdays": "Only on workdays"
+          },
+          "data_description": {
+            "activity_entities": "Lights, media players, door contacts or occupancy sensors. Active means anything but off, idle, standby or closed; an unavailable signal does not count.",
+            "activity_idle": "Without activity this long the room keeps setback, comfort stays this long after the last activity.",
+            "activity_from": "Outside the window the room follows schedule and presence as before, e.g. 8:00–16:00 so the evening does not change. Empty = all day.",
+            "activity_workdays": "Judge the use only Monday to Friday."
+          }
+        },
         "control": {
           "title": "Control",
           "data": {
@@ -685,6 +702,12 @@
       },
       "stop": {
         "name": "Stop manual"
+      },
+      "feel_cold": {
+        "name": "I'm cold"
+      },
+      "feel_warm": {
+        "name": "I'm warm"
       }
     },
     "number": {

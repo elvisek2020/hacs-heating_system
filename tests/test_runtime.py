@@ -239,7 +239,10 @@ async def test_manual_expires_with_time(
 
 
 async def test_room_climate_override(hass: HomeAssistant) -> None:
-    """A setpoint change in auto is a permanent override (FR-MODE-02)."""
+    """A setpoint change in auto lasts until the schedule changes (FR-MODE-04).
+
+    Only manual mode (heat) is a permanent override (FR-MODE-02).
+    """
     await _setup(hass)
     await hass.services.async_call(
         "climate",
@@ -248,10 +251,30 @@ async def test_room_climate_override(hass: HomeAssistant) -> None:
         blocking=True,
     )
     state = hass.states.get("climate.hh_obyvak")
-    assert state.state == "heat"
+    assert state.state == "auto"
     assert state.attributes["temperature"] == 23.5
     assert state.attributes["preset_mode"] == "none"
+    assert state.attributes["override_active"] is False
+    assert state.attributes["temporary"] == "target"
+    assert state.attributes["target_reason"] == "temporary"
+    assert state.attributes["target_detail"].startswith("Manual 23.5 °C until ")
+
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {"entity_id": "climate.hh_obyvak", "hvac_mode": "heat"},
+        blocking=True,
+    )
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": "climate.hh_obyvak", "temperature": 23.5},
+        blocking=True,
+    )
+    state = hass.states.get("climate.hh_obyvak")
+    assert state.state == "heat"
     assert state.attributes["override_active"] is True
+    assert state.attributes["temporary"] is None
 
     await hass.services.async_call(
         "climate",

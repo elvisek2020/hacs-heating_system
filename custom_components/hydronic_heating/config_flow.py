@@ -33,6 +33,11 @@ from .const import (
     AGGREGATIONS,
     COMBINE_OPTIONS,
     CONF_ABSENCE_PRESET,
+    CONF_ACTIVITY_ENTITIES,
+    CONF_ACTIVITY_FROM,
+    CONF_ACTIVITY_IDLE,
+    CONF_ACTIVITY_TO,
+    CONF_ACTIVITY_WORKDAYS,
     CONF_AGGREGATION,
     CONF_AREA_M2,
     CONF_AREA_WEIGHTING,
@@ -622,6 +627,24 @@ def _room_schedule_schema(values: Mapping[str, Any]) -> vol.Schema:
     )
 
 
+# FR-SCH-06: lights, players, contacts and occupancy sensors that show use.
+ACTIVITY_DOMAINS = ["light", "media_player", "binary_sensor", "switch", "input_boolean", "fan"]
+
+
+def _room_activity_schema(values: Mapping[str, Any]) -> vol.Schema:
+    return vol.Schema(
+        {
+            vol.Optional(
+                CONF_ACTIVITY_ENTITIES, default=list(values.get(CONF_ACTIVITY_ENTITIES, []))
+            ): _entity(ACTIVITY_DOMAINS, multiple=True),
+            _required(CONF_ACTIVITY_IDLE, values): _number(10, 600, unit="min"),
+            _optional(CONF_ACTIVITY_FROM, values): selector.TimeSelector(),
+            _optional(CONF_ACTIVITY_TO, values): selector.TimeSelector(),
+            _required(CONF_ACTIVITY_WORKDAYS, values): _BOOL,
+        }
+    )
+
+
 def _room_control_schema(values: Mapping[str, Any]) -> vol.Schema:
     return vol.Schema(
         {
@@ -1018,7 +1041,7 @@ class HydronicHeatingOptionsFlow(_SystemSteps, OptionsFlow):
 
 
 class RoomSubentryFlowHandler(ConfigSubentryFlow):
-    """Add or reconfigure a room: basics, sensors, valves, windows, schedule, control."""
+    """Add or reconfigure a room: basics, sensors, valves, windows, schedule, use, control."""
 
     def __init__(self) -> None:
         """Initialize the flow."""
@@ -1175,9 +1198,19 @@ class RoomSubentryFlowHandler(ConfigSubentryFlow):
                 if user_input[CONF_SCHEDULE_MODE] == "house":
                     user_input.pop(CONF_SCHEDULE_ENTITY, None)
                 self._data = _apply(self._data, schema, user_input)
-                return await self.async_step_control()
+                return await self.async_step_activity()
             schema = self.add_suggested_values_to_schema(schema, user_input)
         return self.async_show_form(step_id="schedule", data_schema=schema, errors=errors)
+
+    async def async_step_activity(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Signals that the room is used, for rooms heated by their use (FR-SCH-06)."""
+        schema = _room_activity_schema(self._data)
+        if user_input is not None:
+            self._data = _apply(self._data, schema, user_input)
+            return await self.async_step_control()
+        return self.async_show_form(step_id="activity", data_schema=schema)
 
     async def async_step_control(
         self, user_input: dict[str, Any] | None = None

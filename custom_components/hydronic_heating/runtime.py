@@ -464,7 +464,13 @@ class HydronicHeatingRuntime:
                 entity_id = self.system_entity_id("climate", "system")
             elif decision.kind == "season":
                 entity_id = self.system_entity_id("binary_sensor", "heating_season")
-            elif decision.kind in ("preheat", "room_target", "ventilation", "valve_check"):
+            elif decision.kind in (
+                "preheat",
+                "room_target",
+                "temporary",
+                "ventilation",
+                "valve_check",
+            ):
                 entity_id = registry.async_get_entity_id(
                     "climate",
                     DOMAIN,
@@ -703,14 +709,20 @@ class HydronicHeatingRuntime:
 
     @callback
     def set_room_preset(self, room_id: str, preset: str) -> None:
-        """Set the preset of a room (override in auto)."""
+        """Set the preset of a room (in auto until the schedule changes, FR-MODE-04)."""
         self.controller.rooms[room_id].set_preset(Preset(preset), dt_util.utcnow())
         self._after_action()
 
     @callback
     def set_room_target(self, room_id: str, temperature: float) -> None:
-        """Set a manual target temperature (override in auto)."""
+        """Set a target temperature (in auto until the schedule changes, FR-MODE-04)."""
         self.controller.rooms[room_id].set_target(temperature, dt_util.utcnow())
+        self._after_action()
+
+    @callback
+    def bump_room(self, room_id: str, step: float) -> None:
+        """Press "I'm cold" (+) or "I'm warm" (-) in a room (FR-MODE-04)."""
+        self.controller.rooms[room_id].bump(step, dt_util.utcnow())
         self._after_action()
 
     @callback

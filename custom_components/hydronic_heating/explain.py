@@ -663,6 +663,8 @@ def decision_text(
         message = texts[key].format_map(fill)
     elif decision.kind == "room_target":
         message = room_target_text(hass, decision.params)
+    elif decision.kind == "temporary":
+        message = room_temporary_text(hass, decision.params)
     elif decision.kind == "start_cancelled":
         message = texts[f"start_cancelled_{decision.params.get('waited')}"]
     elif decision.kind == "ventilation":
@@ -758,6 +760,13 @@ ROOM: dict[str, dict[str, str]] = {
         "schedule_comfort": "Komfort {temp} °C podle rozvrhu ({schedule}).",
         "schedule_comfort_until": "Komfort {temp} °C podle rozvrhu ({schedule}) do {until}.",
         "comfort": "Komfort {temp} °C.",
+        "temporary_cold": "{Word} {base} °C + {offset} °C (Je mi zima) do {until}.",
+        "temporary_warm": "{Word} {base} °C − {offset} °C (Je mi teplo) do {until}.",
+        "temporary_target": "Ručně {temp} °C do {until}, pak zase podle rozvrhu.",
+        "temporary_preset": "{Word} {temp} °C ručně do {until}, pak zase podle rozvrhu.",
+        "idle_room": (
+            "Útlum {temp} °C: v místnosti {idle} žádná aktivita, komfort hned při aktivitě."
+        ),
         "return": " Návrat {until}.",
         "source_schedule": "začátek komfortu podle rozvrhu",
         "source_return": "očekávaný návrat",
@@ -770,6 +779,15 @@ ROOM: dict[str, dict[str, str]] = {
         "log_schedule": "{room}: {word} {temp} °C podle rozvrhu ({schedule}).",
         "log_schedule_until": "{room}: {word} {temp} °C podle rozvrhu ({schedule}) do {until}.",
         "log_comfort": "{room}: komfort {temp} °C.",
+        "log_idle": "{room}: útlum {temp} °C, v místnosti {idle} žádná aktivita.",
+        "log_active": "{room}: komfort {temp} °C, v místnosti je aktivita ({signal}).",
+        "log_temporary_cold": "{room}: {word} {base} °C + {offset} °C (Je mi zima) do {until}.",
+        "log_temporary_warm": "{room}: {word} {base} °C − {offset} °C (Je mi teplo) do {until}.",
+        "log_temporary_target": "{room}: ručně {temp} °C do {until}, pak zase podle rozvrhu.",
+        "log_temporary_preset": (
+            "{room}: {word} {temp} °C ručně do {until}, pak zase podle rozvrhu."
+        ),
+        "log_temporary_ended": "{room}: dočasná změna skončila, {word} {temp} °C.",
     },
     "en": {
         "frost": "Frost protection: the room is below {frost} °C and heats at full power.",
@@ -794,6 +812,13 @@ ROOM: dict[str, dict[str, str]] = {
         "schedule_comfort": "Comfort {temp} °C by schedule ({schedule}).",
         "schedule_comfort_until": "Comfort {temp} °C by schedule ({schedule}) until {until}.",
         "comfort": "Comfort {temp} °C.",
+        "temporary_cold": "{Word} {base} °C + {offset} °C (I'm cold) until {until}.",
+        "temporary_warm": "{Word} {base} °C − {offset} °C (I'm warm) until {until}.",
+        "temporary_target": "Manual {temp} °C until {until}, then by schedule again.",
+        "temporary_preset": "{Word} {temp} °C by hand until {until}, then by schedule again.",
+        "idle_room": (
+            "Setback {temp} °C: no activity in the room for {idle}, comfort as soon as it is used."
+        ),
         "return": " Back {until}.",
         "source_schedule": "comfort starts by schedule",
         "source_return": "expected return",
@@ -806,6 +831,15 @@ ROOM: dict[str, dict[str, str]] = {
         "log_schedule": "{room}: {word} {temp} °C by schedule ({schedule}).",
         "log_schedule_until": "{room}: {word} {temp} °C by schedule ({schedule}) until {until}.",
         "log_comfort": "{room}: comfort {temp} °C.",
+        "log_idle": "{room}: setback {temp} °C, no activity in the room for {idle}.",
+        "log_active": "{room}: comfort {temp} °C, the room is in use ({signal}).",
+        "log_temporary_cold": "{room}: {word} {base} °C + {offset} °C (I'm cold) until {until}.",
+        "log_temporary_warm": "{room}: {word} {base} °C − {offset} °C (I'm warm) until {until}.",
+        "log_temporary_target": "{room}: manual {temp} °C until {until}, then by schedule again.",
+        "log_temporary_preset": (
+            "{room}: {word} {temp} °C by hand until {until}, then by schedule again."
+        ),
+        "log_temporary_ended": "{room}: the temporary change is over, {word} {temp} °C.",
     },
 }
 
@@ -839,6 +873,12 @@ def _room_values(
     }
 
 
+def duration(minutes: float) -> str:
+    """Short duration: "2 h", "90 min"."""
+    whole = round(minutes)
+    return f"{whole // 60} h" if whole and whole % 60 == 0 else f"{whole} min"
+
+
 def room_detail(hass: HomeAssistant, room: Any) -> str:
     """Sentence that explains the target of a room (attribute `target_detail`)."""
     texts = ROOM[language(hass)]
@@ -853,7 +893,12 @@ def room_detail(hass: HomeAssistant, room: Any) -> str:
     )
     values["frost"] = number(hass, room.cfg.frost_temp)
     values["source"] = texts.get(f"source_{room.preheat_source}", "")
+    values["idle"] = duration(room.cfg.activity_idle_s / 60)
     key = reason
+    if reason == "temporary":
+        key = f"temporary_{room.temp_source}"
+        values["base"] = number(hass, room.base_target) if room.base_target is not None else "?"
+        values["offset"] = number(hass, abs(room.temp_offset))
     if reason.startswith("schedule_") and room.target_until is not None:
         key = f"{reason}_until"
     if reason == "ventilation" and room.manual_vent:
@@ -876,8 +921,14 @@ def room_target_text(hass: HomeAssistant, params: Mapping[str, Any]) -> str:
         schedule=params.get("schedule_entity"),
     )
     values["room"] = params.get("room", "?")
+    values["idle"] = duration(float(params.get("idle_s") or 0) / 60)
+    values["signal"] = entity_name(hass, params.get("activity"))
     reason = params.get("reason")
-    if reason == "absent":
+    if reason == "idle_room":
+        key = "log_idle"
+    elif params.get("previous") == "idle_room":
+        key = "log_active"
+    elif reason == "absent":
         key = "log_absent"
     elif reason == "long_away":
         key = "log_long_away"
@@ -888,6 +939,27 @@ def room_target_text(hass: HomeAssistant, params: Mapping[str, Any]) -> str:
     else:
         key = "log_comfort"
     return finish(hass, texts[key].format_map(_Defaults(values)))
+
+
+def room_temporary_text(hass: HomeAssistant, params: Mapping[str, Any]) -> str:
+    """Logbook sentence of a temporary change in auto and of its end (FR-MODE-04)."""
+    texts = ROOM[language(hass)]
+    source = params.get("source")
+    word_preset = params.get("base_preset") if source in ("cold", "warm") else params.get("preset")
+    values = _room_values(
+        hass,
+        temp=params.get("target"),
+        preset=str(word_preset),
+        until=params.get("temporary_until"),
+        presence=None,
+        schedule=None,
+    )
+    values["room"] = params.get("room", "?")
+    base, offset = params.get("base"), params.get("offset") or 0
+    values["base"] = number(hass, base) if base is not None else "?"
+    values["offset"] = number(hass, abs(offset))
+    key = "log_temporary_ended" if params.get("event") == "ended" else f"log_temporary_{source}"
+    return finish(hass, texts.get(key, key).format_map(_Defaults(values)))
 
 
 # --- Now and next, for the animated scheme (FR-UI-25) ---------------------------

@@ -20,6 +20,12 @@
       },
       "stop": {
         "default": "mdi:stop-circle-outline"
+      },
+      "feel_cold": {
+        "default": "mdi:thermometer-plus"
+      },
+      "feel_warm": {
+        "default": "mdi:thermometer-minus"
       }
     },
     "number": {

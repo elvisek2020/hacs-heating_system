@@ -221,6 +221,12 @@ CONF_SCHEDULE_ENTITY: Final = "schedule_entity"
 CONF_SCHEDULE_MODE: Final = "schedule_mode"
 SCHEDULE_MODES: Final = ["house", "own"]
 CONF_PRESENCE_ENTITY: Final = "presence_entity"
+# FR-SCH-06: signals that the room is used (lights, media players, contacts).
+CONF_ACTIVITY_ENTITIES: Final = "activity_entities"
+CONF_ACTIVITY_IDLE: Final = "activity_idle"
+CONF_ACTIVITY_FROM: Final = "activity_from"
+CONF_ACTIVITY_TO: Final = "activity_to"
+CONF_ACTIVITY_WORKDAYS: Final = "activity_workdays"
 
 CONF_CONTROL_ALGORITHM: Final = "control_algorithm"
 CONF_COLD_TOLERANCE: Final = "cold_tolerance"
@@ -341,6 +347,9 @@ DEFAULT_ROOM: Final[dict[str, Any]] = {
     CONF_VENT_TIME: 5,
     CONF_VENT_PAUSE: 20,
     CONF_VENT_MAX: 45,
+    CONF_ACTIVITY_ENTITIES: [],
+    CONF_ACTIVITY_IDLE: 120,
+    CONF_ACTIVITY_WORKDAYS: False,
     CONF_CONTROL_ALGORITHM: "tpi",
     CONF_COLD_TOLERANCE: 0.3,
     CONF_HOT_TOLERANCE: 0.2,

@@ -164,6 +164,10 @@ class TargetReason(StrEnum):
     SCHEDULE_ECO = "schedule_eco"
     SCHEDULE_COMFORT = "schedule_comfort"
     COMFORT = "comfort"
+    # FR-MODE-04: a change in auto that lasts until the next change of the schedule.
+    TEMPORARY = "temporary"
+    # FR-SCH-06: present and comfort by schedule, but nobody used the room for a while.
+    IDLE_ROOM = "idle_room"
 
 
 # Reasons that follow presence or the schedule; their changes go to the logbook.
@@ -174,6 +178,7 @@ PRESENCE_SCHEDULE_REASONS = frozenset(
         TargetReason.SCHEDULE_ECO,
         TargetReason.SCHEDULE_COMFORT,
         TargetReason.COMFORT,
+        TargetReason.IDLE_ROOM,
     }
 )
 
@@ -184,6 +189,16 @@ PRESENCE_SCHEDULE_REASONS = frozenset(
 def _get(data: Mapping[str, Any], defaults: Mapping[str, Any], key: str) -> Any:
     value = data.get(key)
     return defaults.get(key) if value is None else value
+
+
+def _time(value: Any) -> time | None:
+    """Time of day from a time selector ("08:00:00"); None when empty or invalid."""
+    if not value:
+        return None
+    try:
+        return time.fromisoformat(str(value))
+    except ValueError:
+        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -262,6 +277,12 @@ class RoomConfig:
     tpi_coef_ext: float
     pwm_period_s: float
     min_state_s: float
+    # FR-SCH-06: signals of use, idle time, and when it is judged (local times).
+    activity_entities: tuple[str, ...] = ()
+    activity_idle_s: float = 120 * 60
+    activity_from: time | None = None
+    activity_to: time | None = None
+    activity_workdays: bool = False
 
     @classmethod
     def from_data(cls, room_id: str, slug: str, data: Mapping[str, Any]) -> RoomConfig:
@@ -312,6 +333,11 @@ class RoomConfig:
             tpi_coef_ext=num(c.CONF_TPI_COEF_EXT),
             pwm_period_s=num(c.CONF_VALVE_PWM_PERIOD) * 60,
             min_state_s=num(c.CONF_VALVE_MIN_STATE_TIME) * 60,
+            activity_entities=tuple(data.get(c.CONF_ACTIVITY_ENTITIES, ())),
+            activity_idle_s=num(c.CONF_ACTIVITY_IDLE) * 60,
+            activity_from=_time(data.get(c.CONF_ACTIVITY_FROM)),
+            activity_to=_time(data.get(c.CONF_ACTIVITY_TO)),
+            activity_workdays=bool(_get(data, d, c.CONF_ACTIVITY_WORKDAYS)),
         )
 
     def temp_for(self, preset: Preset) -> float:

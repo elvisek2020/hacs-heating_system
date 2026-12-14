@@ -49,6 +49,7 @@ async def _create_room(
         result = await _configure(hass, result, "valve")
     result = await _configure(hass, result, "windows")
     result = await _configure(hass, result, "schedule")
+    result = await _configure(hass, result, "activity")
     return await _configure(hass, result, "control")
 
 
@@ -93,6 +94,7 @@ async def test_valve_with_pipe_sensor(hass: HomeAssistant, config_entry: MockCon
     result = await _configure(hass, result, "valve", valve_temp_entity="sensor.trubka_pracovna")
     result = await _configure(hass, result, "windows")
     result = await _configure(hass, result, "schedule")
+    result = await _configure(hass, result, "activity")
     result = await _configure(hass, result, "control")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     valve = _room(config_entry, "Pracovna").data[CONF_VALVES][0]
@@ -159,6 +161,7 @@ async def test_min_state_time_follows_valve_time(
     result = await _configure(hass, result, "valve", valve_open_time=400)
     result = await _configure(hass, result, "windows")
     result = await _configure(hass, result, "schedule")
+    result = await _configure(hass, result, "activity")
     result = await _configure(hass, result, "control", valve_min_state_time=5)
     assert result["errors"] == {CONF_VALVE_MIN_STATE_TIME: "min_state_too_short"}
     assert result["description_placeholders"] == {"valve_time": "400"}
@@ -181,6 +184,7 @@ async def test_airing_detection_settings(
     assert result["errors"] == {"vent_max": "vent_max_below_pause"}
     result = await _configure(hass, result, "windows", vent_drop=0.5, vent_pause=30, vent_max=60)
     result = await _configure(hass, result, "schedule")
+    result = await _configure(hass, result, "activity")
     result = await _configure(hass, result, "control")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     data = _room(config_entry, "Kuchyň").data
@@ -210,6 +214,7 @@ async def test_reconfigure_room(hass: HomeAssistant, config_entry: MockConfigEnt
     result = await _configure(hass, result, "valve", normally_open=False)
     result = await _configure(hass, result, "windows")
     result = await _configure(hass, result, "schedule")
+    result = await _configure(hass, result, "activity")
     result = await _configure(hass, result, "control")
 
     assert result["type"] is FlowResultType.ABORT
@@ -249,6 +254,7 @@ async def test_schedule_by_the_house_or_own(
             "expected_return_entity": "sensor.navrat_ronny",
         },
     )
+    result = await _configure(hass, result, "activity")
     result = await _configure(hass, result, "control")
     assert result["type"] is FlowResultType.CREATE_ENTRY
     data = _room(config_entry, "Ložnice").data
@@ -269,8 +275,44 @@ async def test_schedule_by_the_house_drops_the_own_one(
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"schedule_mode": "house", "schedule_entity": "schedule.pokoj"}
     )
+    result = await _configure(hass, result, "activity")
     result = await _configure(hass, result, "control")
     await hass.async_block_till_done()
     data = config_entry.subentries[room.subentry_id].data
     assert data["schedule_mode"] == "house"
     assert CONF_SCHEDULE_ENTITY not in data
+
+
+async def test_activity_signals_are_stored(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """FR-SCH-06: signals of use, idle time and the window of a shared room."""
+    result = await hass.config_entries.subentries.async_init(
+        (config_entry.entry_id, SUBENTRY_ROOM), context={"source": SOURCE_USER}
+    )
+    result = await _configure(hass, result, "basics", name="Kuchyně")
+    result = await _configure(hass, result, "sensors", sensors=["sensor.obyvak_teplota"])
+    result = await _configure(hass, result, "valves", valves=["switch.hlavice_obyvak"])
+    result = await _configure(hass, result, "valve")
+    result = await _configure(hass, result, "windows")
+    result = await _configure(hass, result, "schedule")
+    result = await _configure(
+        hass,
+        result,
+        "activity",
+        activity_entities=["light.kuchyne", "media_player.kuchyne"],
+        activity_idle=90,
+        activity_from="08:00:00",
+        activity_to="16:00:00",
+        activity_workdays=True,
+    )
+    result = await _configure(hass, result, "control")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    data = _room(config_entry, "Kuchyně").data
+    assert data["activity_entities"] == ["light.kuchyne", "media_player.kuchyne"]
+    assert (data["activity_idle"], data["activity_from"], data["activity_to"]) == (
+        90,
+        "08:00:00",
+        "16:00:00",
+    )
+    assert data["activity_workdays"] is True
